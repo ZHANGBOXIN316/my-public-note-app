@@ -14,7 +14,7 @@
 
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: #0074D9;
             min-height: 100vh;
             color: #333;
         }
@@ -434,7 +434,7 @@
 
                 notesList.innerHTML = this.notes.map(note => `
                     <div class="note-item ${this.currentNote && this.currentNote.id === note.id ? 'active' : ''}" 
-                         data-note-id="${note.id}" onclick="noteTaker.selectNote(${note.id})">
+                         data-id="${note.id}" draggable="true" onclick="noteTaker.selectNote(${note.id})">
                         <div class="note-title">${this.escapeHtml(note.title || 'Untitled')}</div>
                         <div class="note-preview">${this.escapeHtml(note.content || 'No content')}</div>
                         <div class="note-date">${this.formatDate(note.updated_at)}</div>
@@ -587,7 +587,7 @@
 
                 notesList.innerHTML = filteredNotes.map(note => `
                     <div class="note-item ${this.currentNote && this.currentNote.id === note.id ? 'active' : ''}" 
-                         data-note-id="${note.id}" onclick="noteTaker.selectNote(${note.id})">
+                         data-id="${note.id}" draggable="true" onclick="noteTaker.selectNote(${note.id})">
                         <div class="note-title">${this.escapeHtml(note.title || 'Untitled')}</div>
                         <div class="note-preview">${this.escapeHtml(note.content || 'No content')}</div>
                         <div class="note-date">${this.formatDate(note.updated_at)}</div>
@@ -634,6 +634,89 @@
 
         // Initialize the app
         const noteTaker = new NoteTaker();
+        
+        // Drag & Drop reorder support
+        (function() {
+            let dragEl = null;
+
+            function onDragStart(e) {
+                dragEl = e.currentTarget;
+                e.dataTransfer.effectAllowed = 'move';
+                try { e.dataTransfer.setData('text/plain', dragEl.dataset.id || ''); } catch (err) {}
+                dragEl.classList.add('dragging');
+            }
+
+            function onDragEnd(e) {
+                if (dragEl) dragEl.classList.remove('dragging');
+                dragEl = null;
+            }
+
+            function onDragOver(e) {
+                e.preventDefault(); // allow drop
+                const target = e.currentTarget;
+                if (!dragEl || target === dragEl) return;
+
+                const rect = target.getBoundingClientRect();
+                const offset = e.clientY - rect.top;
+                const shouldInsertBefore = offset < rect.height / 2;
+                const list = target.parentNode;
+
+                if (shouldInsertBefore) {
+                    list.insertBefore(dragEl, target);
+                } else {
+                    list.insertBefore(dragEl, target.nextSibling);
+                }
+            }
+
+            function onDrop(e) {
+                e.preventDefault();
+                // After dropping, send new order to server
+                updateServerOrder();
+            }
+
+            async function updateServerOrder() {
+                const ids = Array.from(document.querySelectorAll('.note-item'))
+                    .map(el => el.dataset.id)
+                    .filter(Boolean);
+
+                if (ids.length === 0) return;
+
+                try {
+                    await fetch('/api/notes/reorder', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ids })
+                    });
+                } catch (err) {
+                    console.error('Failed to update order', err);
+                }
+            }
+
+            // bind drag handlers to items; called after render
+            function bindDraggables() {
+                document.querySelectorAll('.note-item').forEach(item => {
+                    item.removeEventListener('dragstart', onDragStart);
+                    item.removeEventListener('dragend', onDragEnd);
+                    item.removeEventListener('dragover', onDragOver);
+                    item.removeEventListener('drop', onDrop);
+
+                    item.addEventListener('dragstart', onDragStart);
+                    item.addEventListener('dragend', onDragEnd);
+                    item.addEventListener('dragover', onDragOver);
+                    item.addEventListener('drop', onDrop);
+                });
+            }
+
+            // Rebind after each render; monkey-patch renderNotesList
+            const originalRender = NoteTaker.prototype.renderNotesList;
+            NoteTaker.prototype.renderNotesList = function() {
+                originalRender.apply(this, arguments);
+                bindDraggables();
+            };
+
+            // initial bind in case notes already rendered
+            document.addEventListener('DOMContentLoaded', () => bindDraggables());
+        })();
     </script>
 </body>
 </html>

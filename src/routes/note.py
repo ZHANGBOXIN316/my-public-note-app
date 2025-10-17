@@ -6,7 +6,13 @@ note_bp = Blueprint('note', __name__)
 @note_bp.route('/notes', methods=['GET'])
 def get_notes():
     """Get all notes, ordered by most recently updated"""
-    notes = Note.query.order_by(Note.updated_at.desc()).all()
+    # If position is set for notes, order by position ASC. Otherwise fall back to updated_at desc.
+    # Use NULLS LAST behavior by sorting by (position is null) then position, then updated_at desc
+    notes = Note.query.order_by(
+        (Note.position == None),
+        Note.position.asc(),
+        Note.updated_at.desc()
+    ).all()
     return jsonify([note.to_dict() for note in notes])
 
 @note_bp.route('/notes', methods=['POST'])
@@ -70,7 +76,40 @@ def search_notes():
     
     notes = Note.query.filter(
         (Note.title.contains(query)) | (Note.content.contains(query))
-    ).order_by(Note.updated_at.desc()).all()
+    ).order_by(
+        (Note.position == None),
+        Note.position.asc(),
+        Note.updated_at.desc()
+    ).all()
     
     return jsonify([note.to_dict() for note in notes])
+
+
+@note_bp.route('/notes/reorder', methods=['POST'])
+def reorder_notes():
+    """Reorder notes. Expects JSON: { ids: [id1, id2, ...] } where earlier ids are higher in the list."""
+    try:
+        data = request.json
+        if not data or 'ids' not in data or not isinstance(data['ids'], list):
+            return jsonify({'error': 'ids array required'}), 400
+
+        ids = data['ids']
+
+        # Validate all ids are integers
+        try:
+            ids = [int(i) for i in ids]
+        except Exception:
+            return jsonify({'error': 'ids must be integers'}), 400
+
+        # Update positions in a transaction; smaller index = higher priority (position = index)
+        for idx, note_id in enumerate(ids):
+            note = Note.query.get(note_id)
+            if note:
+                note.position = idx
+
+        db.session.commit()
+        return '', 204
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
 
